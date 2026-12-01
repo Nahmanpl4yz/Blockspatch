@@ -1,0 +1,1 @@
+Template worlds, content categories and remote configuration in Resources/ come from https://github.com/zenith391/bwapi (GPLv3) by zenith391 (Zen1th).

@@ -75,6 +75,61 @@ final class BWServer {
         (#"/api/v1/users/[^/]+/(u2u_models)"#, ["u2u_models": [Any]()])
     ]
 
+    // MARK: data shipped in the app bundle (Resources/), taken from the zenith391/bwapi community server
+
+    private func confJSON(_ name: String) -> Any? {
+        guard let root = Bundle.main.resourcePath,
+              let d = try? Data(contentsOf: URL(fileURLWithPath: root + "/conf/" + name + ".json")) else { return nil }
+        return try? JSONSerialization.jsonObject(with: d)
+    }
+
+    /// Template worlds: Resources/world_templates/<name>/{metadata.json, source.json}.
+    /// world_source must be a JSON *string*. Two templates share an id in the source data, so ids are made unique.
+    private lazy var templates: [J] = self.loadTemplates()
+
+    private func loadTemplates() -> [J] {
+        guard let root = Bundle.main.resourcePath else { return [] }
+        let dir = root + "/world_templates"
+        let names = ((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []).sorted()
+        var out = [J]()
+        var seen = Set<Int>()
+        for n in names {
+            let base = dir + "/" + n + "/"
+            guard let md = try? Data(contentsOf: URL(fileURLWithPath: base + "metadata.json")),
+                  var meta = (try? JSONSerialization.jsonObject(with: md)) as? J,
+                  let src = try? String(contentsOfFile: base + "source.json", encoding: .utf8) else { continue }
+            if var id = meta["id"] as? Int {
+                while seen.contains(id) { id += 100000 }
+                seen.insert(id)
+                meta["id"] = id
+            }
+            meta["world_source"] = src
+            out.append(meta)
+        }
+        return out
+    }
+
+    /// Every block in the catalog, owned: "id:;1|id:;1|..." (the format the reference server uses).
+    private lazy var inventoryStr: String = {
+        let ids = self.store.catalog.compactMap { $0["id"] as? Int }
+        return ids.map { "\($0):;1" }.joined(separator: "|")
+    }()
+
+    /// The user object as the iOS client expects it from /current_user: attributes plus templates and block inventory.
+    private func userJSON() -> J {
+        var u = store.user
+        u["world_templates"] = templates
+        u["blocks_inventory_str"] = inventoryStr
+        return u
+    }
+
+    private func starterSet() -> J {
+        let set: J = ["id": Store.setId, "title": "Template Worlds", "subtitle": "Community-preserved worlds",
+                      "puzzle_subtitle": "", "internal_identifier": "template_worlds",
+                      "puzzles": [Any](), "world_templates": templates]
+        return set
+    }
+
     /// Single objects are returned both bare and under a key, because the client reads some of them as resp["world"].
     private func withKey(_ key: String, _ o: J) -> J {
         var d = o
@@ -175,7 +230,7 @@ final class BWServer {
         if p == "/api/v1/block_items/pricing" {
             let items: [J] = store.catalog.compactMap { (item: J) -> J? in
                 guard let id = item["id"] else { return nil }
-                let e: J = ["block_item_id": id, "gold_pennies": 0, "is_coins_value_flat_rate": true,
+                let e: J = ["block_item_id": id, "gold_pennies": 0, "is_coins_value_flat_rate": false,
                             "a_la_carte_stack_price": 0, "a_la_carte_stack_size": 1]
                 return e
             }
@@ -198,23 +253,25 @@ final class BWServer {
         }
 
         if p == "/api/v1/app-remote-configuration" {
+            if let c = confJSON("app_remote_configuration") as? J { return (200, c) }
             let c: J = ["features": J(), "maintenance": false]
             return (200, c)
         }
-        if p == "/api/v1/users" && m == "POST" { return (200, store.user) }
+        if p == "/api/v1/content-categories", let c = confJSON("content_categories") as? J { return (200, c) }
+        if p == "/api/v1/users" && m == "POST" { return (200, userJSON()) }
         if p == "/api/v1/current_user" {
             if ["PUT", "PATCH", "POST"].contains(m) {
                 store.user.merge(j) { _, new in new }
                 store.save("user", store.user)
             }
-            return (200, store.user)
+            return (200, userJSON())
         }
         if p.hasPrefix("/api/v1/current_user/") && ["PUT", "POST", "PATCH"].contains(m) {
             store.user.merge(j) { _, new in new }
             store.save("user", store.user)
-            return (200, store.user)
+            return (200, userJSON())
         }
-        if p == "/api/v1/users/associate-game-center-account" { return (200, store.user) }
+        if p == "/api/v1/users/associate-game-center-account" { return (200, userJSON()) }
         if rx(#"/api/v1/users/[^/]+/basic_info"#, p) != nil {
             let u: J = ["id": store.user["id"] ?? 1, "username": store.user["username"] ?? "Player"]
             return (200, u)
@@ -295,6 +352,13 @@ final class BWServer {
         }
         if p == "/api/v1/store/purchased_coin_packs_combined" {
             let d: J = ["coin_grants": [Any](), "purchased_coin_packs": [Any](), "coin_packs": [Any]()]
+            return (200, d)
+        }
+        if p == "/api/v1/building_sets" && m == "GET" {
+            let type = URLComponents(string: "http://local" + r.target)?.queryItems?
+                .first(where: { $0.name == "attrs_for_type" })?.value ?? ""
+            let sets: [J] = type == "purchased_building_set" ? [starterSet()] : []
+            let d: J = ["building_sets": sets]
             return (200, d)
         }
         if rx(#"/api/v1/building_sets(/(purchases|real_money_purchases|puzzle_completions))?"#, p) != nil {

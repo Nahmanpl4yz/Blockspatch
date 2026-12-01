@@ -1,0 +1,18 @@
+# Put this file in your repo at .github/workflows/build-blockspatch.yml
+# Repo layout expected by build.sh:  build.sh, Info.plist, Sources/*.swift, Resources/block_items_json.txt
+name: Build Blockspatch
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build IPA
+        run: bash build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Blockspatch-ipa
+          path: build/Blockspatch.ipa

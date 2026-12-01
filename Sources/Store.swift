@@ -10,6 +10,7 @@ final class Store {
     static let s3Dir = docs.appendingPathComponent("s3")
 
     static let big = 999_999_999
+    static let setId = 123789456   // the one owned building set that carries the template worlds
 
     var user: J
     var worlds: J
@@ -39,6 +40,11 @@ final class Store {
         }
         user["is_premium"] = true
         user["subscription_tier"] = 3
+        // Owned building sets decide which template worlds the game shows (see Server.starterSet()).
+        user["purchased_building_set_ids"] = [Store.setId]
+        user["store_building_set_ids"] = [Any]()
+        user["random_gift_model_ids"] = [Any]()
+        user["completed_puzzles_ids"] = [Any]()
     }
 
     static func loadCatalog() -> [J] {
