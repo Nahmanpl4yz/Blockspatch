@@ -301,6 +301,12 @@ final class BWServer {
         }
         if p == "/api/v1/content-categories", let c = confJSON("content_categories") as? J { return (200, c) }
         if p == "/api/v1/users" && m == "POST" { return (200, userJSON()) }
+        // Daily reward removed: always answer "nothing to claim". Must sit before the generic
+        // current_user/* handler below, otherwise that one swallows the POST and merges its body.
+        if p == "/api/v1/current_user/daily_reward" {
+            let d: J = ["claimed": true, "coins": 0, "gems": 0]
+            return (200, d)
+        }
         if p == "/api/v1/current_user" {
             if ["PUT", "PATCH", "POST"].contains(m) {
                 store.user.merge(j) { _, new in new }
@@ -317,10 +323,6 @@ final class BWServer {
         if rx(#"/api/v1/users/[^/]+/basic_info"#, p) != nil {
             let u: J = ["id": store.user["id"] ?? 1, "username": store.user["username"] ?? "Player"]
             return (200, u)
-        }
-        if p == "/api/v1/current_user/daily_reward" {
-            let d: J = ["coins": 0, "claimed": true]
-            return (200, d)
         }
         if p == "/api/v1/current_user/community-moderator-status" {
             let d: J = ["is_moderator": false]
