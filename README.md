@@ -53,12 +53,6 @@ The patched Blocksworld app depends on Blockspatch. Without it running, Blockswo
 
 Blocksworld is not intended to be used independently from Blockspatch.
 
-## 🤖 Android Version
-
-An **APK version is coming soon!**
-
-An Android release is currently planned. Stay tuned for more information.
-
 ## ❤️ Credits
 
 Created as part of an effort to bring Blocksworld back to life.
