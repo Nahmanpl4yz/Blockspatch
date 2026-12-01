@@ -6,6 +6,7 @@ struct Req {
     var target: String
     var path: String
     var body: Data
+    var headers: [String: String] = [:]
 
     /// Returns nil until the whole request (headers + Content-Length body) has arrived.
     static func parse(_ buf: Data) -> Req? {
@@ -28,7 +29,7 @@ struct Req {
         let body = buf.subdata(in: start..<(start + len))
         let target = String(parts[1])
         let path = target.components(separatedBy: "?")[0]
-        return Req(method: String(parts[0]), target: target, path: path, body: body)
+        return Req(method: String(parts[0]), target: target, path: path, body: body, headers: headers)
     }
 }
 
@@ -49,6 +50,47 @@ func rx(_ pattern: String, _ s: String) -> [String]? {
         out.append(r.location == NSNotFound ? "" : ns.substring(with: r))
     }
     return out
+}
+
+/// The game sends world/model saves as multipart/form-data (not JSON). Returns the text fields.
+func parseMultipart(_ r: Req) -> J {
+    let ct = r.headers["content-type"] ?? ""
+    guard ct.lowercased().hasPrefix("multipart/form-data"),
+          let b = ct.components(separatedBy: "boundary=").last else { return J() }
+    let boundary = Data(("--" + b.trimmingCharacters(in: CharacterSet(charactersIn: "\" "))).utf8)
+    let body = r.body
+    var marks = [Range<Data.Index>]()
+    var pos = body.startIndex
+    while let m = body.range(of: boundary, in: pos..<body.endIndex) {
+        marks.append(m)
+        pos = m.upperBound
+    }
+    var out = J()
+    if marks.count < 2 { return out }
+    for i in 0..<(marks.count - 1) {
+        let part = body.subdata(in: marks[i].upperBound..<marks[i + 1].lowerBound)
+        guard let sep = part.range(of: Data([13, 10, 13, 10])) else { continue }
+        let head = String(data: part.subdata(in: 0..<sep.lowerBound), encoding: .utf8) ?? ""
+        var val = part.subdata(in: sep.upperBound..<part.count)
+        if val.count >= 2 && val[val.count - 2] == 13 && val[val.count - 1] == 10 { val = val.subdata(in: 0..<(val.count - 2)) }
+        let bits = head.components(separatedBy: "; name=\"")
+        guard bits.count > 1 else { continue }
+        let name = bits[1].components(separatedBy: "\"")[0]
+        if head.contains("filename=") { Log.write("    (file part \(name), \(val.count) bytes, not stored)"); continue }
+        guard let text = String(data: val, encoding: .utf8) else { continue }
+        if text == "true" { out[name] = true }
+        else if text == "false" { out[name] = false }
+        else { out[name] = text }
+    }
+    return out
+}
+
+/// Turns saved form fields into the world record the client reads back.
+func worldRecord(from f: J) -> J {
+    var w = f
+    if let src = f["source_json_str"] as? String { w["world_source"] = src }   // same key the template worlds use
+    w["updated_at"] = ISO8601DateFormatter().string(from: Date())
+    return w
 }
 
 final class BWServer {
@@ -288,15 +330,17 @@ final class BWServer {
         // worlds
         if p == "/api/v1/worlds" && m == "POST" {
             let id = (store.worlds.keys.compactMap { Int($0) }.max() ?? 0) + 1
-            var w = j
+            var w = worldRecord(from: j.isEmpty ? parseMultipart(r) : j)
             w["id"] = id
             w["author_id"] = store.user["id"] ?? 1
+            if w["created_at"] == nil { w["created_at"] = w["updated_at"] }
             store.worlds[String(id)] = w
             store.save("worlds", store.worlds)
             return (200, withKey("world", w))
         }
         if p == "/api/v1/current_user/worlds" || rx(#"/api/v1/users/[^/]+/worlds"#, p) != nil {
-            let d: J = ["worlds": Array(store.worlds.values), "last_update_timestamp": 1]
+            let list = store.worlds.values.compactMap { $0 as? J }.sorted { ($0["id"] as? Int ?? 0) > ($1["id"] as? Int ?? 0) }
+            let d: J = ["worlds": list, "last_update_timestamp": 1]
             return (200, d)
         }
         if let g = rx(#"/api/v1/worlds/(\d+)(/[a-z_]+)?"#, p) {
@@ -310,7 +354,7 @@ final class BWServer {
                     return (404, e)
                 case "PUT", "PATCH":
                     var w = (store.worlds[wid] as? J) ?? ["id": Int(wid) ?? 0]
-                    w.merge(j) { _, new in new }
+                    w.merge(worldRecord(from: j.isEmpty ? parseMultipart(r) : j)) { _, new in new }
                     store.worlds[wid] = w
                     store.save("worlds", store.worlds)
                     return (200, withKey("world", w))
